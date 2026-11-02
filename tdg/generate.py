@@ -22,12 +22,13 @@ def age_on(dob: date, on: date) -> int:
 
 
 class Generator:
-    def __init__(self, seed: int, ref_date: date, error_rate: float = 0.0):
+    def __init__(self, seed: int, ref_date: date, error_rate: float = 0.0, origin: str | None = None, dest: str | None = None):
         self.r = random.Random(seed)
         self.fake = Faker("en_IN")
         self.fake.seed_instance(seed)
         self.ref = ref_date
         self.error_rate = error_rate
+        self.origin, self.dest = origin, dest
         self.used = set()
 
     # ---------- helpers ----------
@@ -193,8 +194,8 @@ class Generator:
 
     def booking(self, size):
         r = self.r
-        dest = r.choice(list(ROUTES))
-        origin = r.choice(sorted({o for o, _ in ROUTES[dest]}))
+        dest = self.dest or r.choice(list(ROUTES))
+        origin = self.origin or r.choice(sorted({o for o, _ in ROUTES[dest]}))
         depart = self.ref + timedelta(days=r.randint(7, 365))
         airline = r.choice(AIRLINES)
         returning = r.random() < 0.75

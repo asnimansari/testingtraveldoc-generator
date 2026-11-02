@@ -39,6 +39,8 @@ uv run python -m tdg generate --count 20 --seed 42 --out ./out
 | `--seed` | 42 | Random seed. The same seed and ref-date give byte-identical output |
 | `--ref-date` | today | Trips are scheduled within the year after this date |
 | `--error-rate` | 0.0 | Fraction of passports with a deliberate defect, for negative tests |
+| `--from` | random | Origin airport code (DEL, BOM, BLR, MAA, COK, HYD, CCU) |
+| `--to` | random | Destination airport code (BKK, HKT, CMB, DPS, KUL, SIN, SGN, HAN, DXB) |
 | `--out` | `out` | Output directory |
 
 Output is grouped by passport, with a `manifest.json` at the top that indexes every file:

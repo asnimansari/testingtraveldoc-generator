@@ -7,11 +7,13 @@ from datetime import date
 from pathlib import Path
 
 from . import passport, pdfs
+from .data import ROUTES
 from .generate import Generator, pax_counts
 
 
-def generate(count: int, seed: int, ref_date: date, error_rate: float, out: Path) -> dict:
-    g = Generator(seed, ref_date, error_rate)
+def generate(count: int, seed: int, ref_date: date, error_rate: float, out: Path,
+             origin: str | None = None, dest: str | None = None) -> dict:
+    g = Generator(seed, ref_date, error_rate, origin, dest)
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"seed": seed, "ref_date": ref_date.isoformat(), "error_rate": error_rate,
                 "test_documents": True, "passports": [], "bookings": []}
@@ -49,11 +51,18 @@ def main():
     gp.add_argument("--seed", type=int, default=42)
     gp.add_argument("--ref-date", type=date.fromisoformat, default=date.today(), help="YYYY-MM-DD; trips fall in the following year")
     gp.add_argument("--error-rate", type=float, default=0.0, help="fraction of passports with an injected defect")
+    gp.add_argument("--from", dest="origin", type=str.upper, help="origin airport code, e.g. BOM")
+    gp.add_argument("--to", dest="dest", type=str.upper, help="destination airport code, e.g. SIN")
     gp.add_argument("--out", type=Path, default=Path("out"))
     a = ap.parse_args()
     if a.count < 1 or not 0 <= a.error_rate <= 1:
         ap.error("--count must be >= 1 and --error-rate in [0, 1]")
-    m = generate(a.count, a.seed, a.ref_date, a.error_rate, a.out)
+    if a.dest and a.dest not in ROUTES:
+        ap.error(f"--to must be one of: {', '.join(ROUTES)}")
+    origins = {o for o, _ in ROUTES[a.dest]} if a.dest else {o for r in ROUTES.values() for o, _ in r}
+    if a.origin and a.origin not in origins:
+        ap.error(f"--from must be one of: {', '.join(sorted(origins))}" + (f" (for --to {a.dest})" if a.dest else ""))
+    m = generate(a.count, a.seed, a.ref_date, a.error_rate, a.out, a.origin, a.dest)
     print(f"Wrote {len(m['passports'])} passports in {len(m['bookings'])} bookings to {a.out}/ (ref-date {m['ref_date']})")
 
 
