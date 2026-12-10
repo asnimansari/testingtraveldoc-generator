@@ -26,29 +26,38 @@ The data is realistic:
 
 ## Usage
 
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+Tooling is pinned with [mise](https://mise.jdx.dev/) (Python 3.12 and [uv](https://docs.astral.sh/uv/)):
 
 ```bash
-uv sync
-uv run python -m tdg generate --count 20 --seed 42 --out ./out
+mise install
+mise run generate
 ```
+
+Without mise, use uv directly: `uv sync && uv run python -m tdg generate`.
+
+It always asks for the trip details:
+
+1. **Destination**: pick from a menu (`SIN · Singapore`, …)
+2. **Origin**: only airports with a route to that destination
+3. **Departure date**: `YYYY-MM-DD`. Past dates are fine for testing
+4. **Number of travellers**
+
+Then it shows a summary and asks `Proceed?`. It needs an interactive terminal and exits with an error otherwise.
 
 | Flag | Default | Meaning |
 |---|---|---|
-| `--count` | 10 | Number of passports (travellers) |
-| `--seed` | 42 | Random seed. The same seed and ref-date give byte-identical output |
-| `--ref-date` | today | Trips are scheduled within the year after this date |
+| `--seed` | 42 | Random seed. The same seed and trip give byte-identical output |
 | `--error-rate` | 0.0 | Fraction of passports with a deliberate defect, for negative tests |
-| `--from` | random | Origin airport code (DEL, BOM, BLR, MAA, COK, HYD, CCU) |
-| `--to` | random | Destination airport code (BKK, HKT, CMB, DPS, KUL, SIN, SGN, HAN, DXB) |
 | `--out` | `out` | Output directory |
 
-Output is grouped by passport, with a `manifest.json` at the top that indexes every file:
+Passport issue dates are set relative to 91 days before departure, so every passport is issued before its booking, even for past trips.
+
+Each passport gets its own folder, prefixed with the departure date and route. Each run writes a manifest with the same prefix that indexes every file. Runs for different trips can share one `out/`. Rerunning the same trip with the same seed overwrites its files.
 
 ```
 out/
-  manifest.json
-  K4612365/
+  2027-01-15_COK-SIN_manifest.json
+  2027-01-15_COK-SIN_K4612365/
     K4612365-01.png
     K4612365-02.png
     passport.json
@@ -69,7 +78,7 @@ With `--error-rate`, some passports get one injected defect, recorded in `passpo
 ## Tests
 
 ```bash
-uv run pytest -q
+mise run test        # or: uv run pytest -q
 ```
 
 The tests check the MRZ check digits against ICAO's published example, that each MRZ matches its JSON, the 6-month validity rule, that the PNR, names and passport numbers appear in each PDF's text layer, that output is reproducible, and that error injection works.

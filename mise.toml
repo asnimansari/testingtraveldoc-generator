@@ -1,0 +1,21 @@
+[tools]
+python = "3.12"
+uv = "latest"
+
+[env]
+_.python.venv = { path = ".venv", create = false }
+UV_PYTHON = "3.12"
+
+[tasks.sync]
+description = "Install dependencies"
+run = "uv sync"
+
+[tasks.generate]
+description = "Generate test documents (interactive)"
+depends = ["sync"]
+run = "uv run python -m tdg generate"
+
+[tasks.test]
+description = "Run the test suite"
+depends = ["sync"]
+run = "uv run pytest -q"

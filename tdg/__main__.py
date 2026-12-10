@@ -1,28 +1,40 @@
-"""CLI: python -m tdg generate --count 20 --seed 42 --out ./out"""
+"""CLI: python -m tdg generate [--seed 42] [--error-rate 0.0] [--out ./out]
+
+Destination, origin, departure date and traveller count are always asked interactively.
+"""
 import argparse
 import json
 import random
 import shutil
-from datetime import date
+import sys
+from datetime import date, timedelta
 from pathlib import Path
 
 from . import passport, pdfs
-from .data import ROUTES
+from .data import AIRPORTS, ROUTES
 from .generate import Generator, pax_counts
 
+# Bookings are issued 1-90 days before departure; anchoring the reference date just before
+# that keeps every passport issued before its booking, for past or future departures.
+REF_OFFSET = timedelta(days=91)
 
-def generate(count: int, seed: int, ref_date: date, error_rate: float, out: Path,
-             origin: str | None = None, dest: str | None = None) -> dict:
-    g = Generator(seed, ref_date, error_rate, origin, dest)
+
+def generate(count: int, seed: int, error_rate: float, out: Path,
+             origin: str, dest: str, depart: date) -> dict:
+    ref_date = depart - REF_OFFSET
+    prefix = f"{depart.isoformat()}_{origin}-{dest}"
+    g = Generator(seed, ref_date, error_rate, origin, dest, depart)
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"seed": seed, "ref_date": ref_date.isoformat(), "error_rate": error_rate,
+                "origin": origin, "dest": dest, "depart": depart.isoformat(),
                 "test_documents": True, "passports": [], "bookings": []}
     for i, size in enumerate(pax_counts(count, random.Random(seed))):
         b, passports = g.booking(size)
         pnr = b["pnr"]
         first_dir = None
         for p, pax in zip(passports, b["passengers"]):
-            d = out / p["passport_no"]
+            dirname = f"{prefix}_{p['passport_no']}"
+            d = out / dirname
             d.mkdir(exist_ok=True)
             p["booking_pnr"] = pnr
             passport.data_page(p, d / f"{p['passport_no']}-01.png", seed + i * 10)
@@ -35,35 +47,70 @@ def generate(count: int, seed: int, ref_date: date, error_rate: float, out: Path
             else:
                 shutil.copy(first_dir / f"hotel_{pnr}.pdf", d / f"hotel_{pnr}.pdf")
             (d / f"booking_{pnr}.json").write_text(json.dumps(b, indent=2))
-            manifest["passports"].append({"passport_no": p["passport_no"], "dir": p["passport_no"],
+            manifest["passports"].append({"passport_no": p["passport_no"], "dir": dirname,
                                           "pnr": pnr, "expected_valid": p["expected_valid"]})
         manifest["bookings"].append({"pnr": pnr, "passports": [p["passport_no"] for p in passports],
                                      "airline": b["airline"]["name"], "group_type": b["group_type"]})
-    (out / "manifest.json").write_text(json.dumps(manifest, indent=2))
+    manifest["file"] = f"{prefix}_manifest.json"
+    (out / manifest["file"]).write_text(json.dumps(manifest, indent=2))
     return manifest
+
+
+def _ask(question):
+    """Run a questionary prompt; Ctrl-C / Esc returns None, which aborts."""
+    answer = question.ask()
+    if answer is None:
+        sys.exit("Aborted.")
+    return answer
+
+
+def _valid_date(s: str):
+    try:
+        date.fromisoformat(s.strip())
+        return True
+    except ValueError:
+        return "Enter a date as YYYY-MM-DD"
+
+
+def _valid_count(s: str):
+    return s.strip().isdigit() and int(s) >= 1 or "Enter a whole number of 1 or more"
+
+
+def prompt_trip() -> tuple[str, str, date, int]:
+    import questionary
+    label = lambda code: f"{code} · {AIRPORTS[code][1]}"
+    dest = _ask(questionary.select("Destination:", choices=[
+        questionary.Choice(label(c), value=c) for c in ROUTES]))
+    origin = _ask(questionary.select("Origin:", choices=[
+        questionary.Choice(label(c), value=c) for c in sorted({o for o, _ in ROUTES[dest]})]))
+    depart = date.fromisoformat(_ask(questionary.text("Departure date (YYYY-MM-DD):", validate=_valid_date)).strip())
+    count = int(_ask(questionary.text("Number of travellers:", validate=_valid_count)))
+    return origin, dest, depart, count
 
 
 def main():
     ap = argparse.ArgumentParser(prog="tdg", description="Generate SPECIMEN passports and TEST travel bookings.")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    gp = sub.add_parser("generate")
-    gp.add_argument("--count", type=int, default=10, help="number of passports (identities)")
+    gp = sub.add_parser("generate", help="asks for destination, origin, departure date and traveller count")
     gp.add_argument("--seed", type=int, default=42)
-    gp.add_argument("--ref-date", type=date.fromisoformat, default=date.today(), help="YYYY-MM-DD; trips fall in the following year")
     gp.add_argument("--error-rate", type=float, default=0.0, help="fraction of passports with an injected defect")
-    gp.add_argument("--from", dest="origin", type=str.upper, help="origin airport code, e.g. BOM")
-    gp.add_argument("--to", dest="dest", type=str.upper, help="destination airport code, e.g. SIN")
     gp.add_argument("--out", type=Path, default=Path("out"))
     a = ap.parse_args()
-    if a.count < 1 or not 0 <= a.error_rate <= 1:
-        ap.error("--count must be >= 1 and --error-rate in [0, 1]")
-    if a.dest and a.dest not in ROUTES:
-        ap.error(f"--to must be one of: {', '.join(ROUTES)}")
-    origins = {o for o, _ in ROUTES[a.dest]} if a.dest else {o for r in ROUTES.values() for o, _ in r}
-    if a.origin and a.origin not in origins:
-        ap.error(f"--from must be one of: {', '.join(sorted(origins))}" + (f" (for --to {a.dest})" if a.dest else ""))
-    m = generate(a.count, a.seed, a.ref_date, a.error_rate, a.out, a.origin, a.dest)
-    print(f"Wrote {len(m['passports'])} passports in {len(m['bookings'])} bookings to {a.out}/ (ref-date {m['ref_date']})")
+    if not 0 <= a.error_rate <= 1:
+        ap.error("--error-rate must be in [0, 1]")
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        ap.error("needs an interactive terminal to ask for the trip details")
+
+    import questionary
+    origin, dest, depart, count = prompt_trip()
+    prefix = f"{depart.isoformat()}_{origin}-{dest}"
+    print(f"\n  {count} traveller{'s' * (count != 1)}, {origin} → {dest}, depart {depart.isoformat()}, "
+          f"seed {a.seed}, error-rate {a.error_rate}\n  → {a.out}/{prefix}_<passport_no>/\n")
+    if not _ask(questionary.confirm("Proceed?", default=True)):
+        sys.exit("Aborted.")
+    m = generate(count, a.seed, a.error_rate, a.out, origin, dest, depart)
+    print(f"Wrote {len(m['passports'])} passports in {len(m['bookings'])} bookings to {a.out}/ "
+          f"(manifest {m['file']})")
 
 
 if __name__ == "__main__":

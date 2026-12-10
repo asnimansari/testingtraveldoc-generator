@@ -97,6 +97,7 @@ AIRPORTS = {
     "SGN": ("Tan Son Nhat International", "Ho Chi Minh City", "Vietnam", 420, ["T2"]),
     "HAN": ("Noi Bai International", "Hanoi", "Vietnam", 420, ["T2"]),
     "DXB": ("Dubai International", "Dubai", "UAE", 240, ["T1", "T3"]),
+    "MRU": ("Sir Seewoosagur Ramgoolam International", "Mauritius", "Mauritius", 240, ["T1"]),
 }
 
 # Typical block time in minutes for legs flown today (either direction).
@@ -116,6 +117,8 @@ BLOCK = {
     ("COK", "DXB"): 245, ("HYD", "DXB"): 230, ("CCU", "DXB"): 310,
     ("KUL", "DPS"): 180, ("SIN", "DPS"): 160, ("BKK", "HKT"): 85, ("BKK", "HAN"): 110,
     ("KUL", "SGN"): 120, ("SIN", "SGN"): 125,
+    ("DEL", "MRU"): 450, ("BOM", "MRU"): 375, ("BLR", "MRU"): 360, ("MAA", "MRU"): 370,
+    ("DXB", "MRU"): 400,
 }
 
 # destination -> list of (origin, via or None)
@@ -130,6 +133,8 @@ ROUTES = {
     "SGN": [("DEL", None), ("BOM", None), ("BLR", "SIN"), ("MAA", "KUL"), ("COK", "KUL")],
     "HAN": [("DEL", None), ("BOM", None), ("BLR", "BKK"), ("CCU", "BKK")],
     "DXB": [(o, None) for o in ("DEL", "BOM", "BLR", "MAA", "COK", "HYD", "CCU")],
+    "MRU": [("DEL", None), ("BOM", None), ("BLR", None), ("MAA", None),
+            ("COK", "DXB"), ("HYD", "DXB"), ("CCU", "DXB")],
 }
 
 # Fictional carriers. Codes may coincide with real IATA codes; they carry no real branding.
@@ -183,4 +188,10 @@ HOTELS = {
             "fmt": "{street}, {area}, PO Box {n}{m}, Dubai, UAE",
             "streets": ["Al Wasl Road", "Sheikh Zayed Road", "Al Rigga Road", "Khalid Bin Al Waleed Road"],
             "areas": ["Jumeirah 1", "Trade Centre", "Deira", "Bur Dubai"], "pc": [""], "phone": "+971 4 {a} {b}"},
+    "MRU": {"names": ["Lagoon Coral Beach Resort", "Grand Baie Palm Hotel", "Flic en Flac Sands Resort",
+                      "Le Morne Tamarind Villas"],
+            "fmt": "{street}, {area}, Mauritius",
+            "streets": ["Royal Road", "Coastal Road", "Avenue des Flamboyants", "Avenue des Cocotiers"],
+            "areas": ["Grand Baie 30510", "Flic en Flac 90503", "Trou aux Biches 22016", "Belle Mare 41601"],
+            "pc": [""], "phone": "+230 {a} {b}"},
 }

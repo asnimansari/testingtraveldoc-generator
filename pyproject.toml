@@ -5,6 +5,7 @@ requires-python = ">=3.12"
 dependencies = [
     "faker>=40.43.0",
     "pillow>=12.3.0",
+    "questionary>=2.1.1",
     "reportlab>=5.0.1",
 ]
 

@@ -7,7 +7,8 @@ from pypdf import PdfReader
 from tdg import mrz
 from tdg.__main__ import generate
 
-REF = date(2026, 10, 15)
+DEPART = date(2027, 1, 15)
+TRIP = ("COK", "SIN", DEPART)
 
 
 def test_icao_specimen_check_digits():
@@ -19,7 +20,7 @@ def test_icao_specimen_check_digits():
 @pytest.fixture(scope="module")
 def clean(tmp_path_factory):
     out = tmp_path_factory.mktemp("clean")
-    return out, generate(12, 7, REF, 0.0, out)
+    return out, generate(12, 7, 0.0, out, *TRIP)
 
 
 def test_passports_match_mrz_and_rules(clean):
@@ -54,16 +55,36 @@ def test_pdf_text_layer(clean):
 
 
 def test_deterministic(tmp_path):
-    generate(5, 3, REF, 0.3, tmp_path / "a")
-    generate(5, 3, REF, 0.3, tmp_path / "b")
+    generate(5, 3, 0.3, tmp_path / "a", *TRIP)
+    generate(5, 3, 0.3, tmp_path / "b", *TRIP)
     for f in (tmp_path / "a").rglob("*.*"):
         assert f.read_bytes() == (tmp_path / "b" / f.relative_to(tmp_path / "a")).read_bytes(), f
 
 
 def test_error_injection(tmp_path):
-    m = generate(20, 11, REF, 1.0, tmp_path)
+    m = generate(20, 11, 1.0, tmp_path, *TRIP)
     for entry in m["passports"]:
         p = json.loads((tmp_path / entry["dir"] / "passport.json").read_text())
         assert not p["expected_valid"] and p["injected_errors"]
         kind = p["injected_errors"][0]["type"]
         assert (not p["mrz_valid"]) if kind == "check_digit" else (p["mrz_valid"] and not p["validity_ok"])
+
+
+def test_folders_prefixed_by_date_and_route(clean):
+    out, m = clean
+    assert m["file"] == "2027-01-15_COK-SIN_manifest.json" and (out / m["file"]).exists()
+    for entry in m["passports"]:
+        assert entry["dir"] == f"2027-01-15_COK-SIN_{entry['passport_no']}"
+        b = json.loads((out / entry["dir"] / f"booking_{entry['pnr']}.json").read_text())
+        assert b["outbound"][0]["from"] == "COK" and b["outbound"][-1]["to"] == "SIN"
+        assert b["outbound"][0]["departure_local"].startswith("2027-01-15")
+
+
+def test_past_departure_dates_stay_consistent(tmp_path):
+    depart = date(2023, 3, 1)
+    m = generate(10, 5, 0.0, tmp_path, "DEL", "DXB", depart)
+    for entry in m["passports"]:
+        p = json.loads((tmp_path / entry["dir"] / "passport.json").read_text())
+        b = json.loads((tmp_path / entry["dir"] / f"booking_{entry['pnr']}.json").read_text())
+        assert p["expected_valid"]
+        assert date.fromisoformat(p["date_of_issue"]) < date.fromisoformat(b["issued_on"]) < depart
