@@ -6,6 +6,7 @@ from pypdf import PdfReader
 
 from tdg import mrz
 from tdg.__main__ import generate
+from tdg.generate import age_on
 
 DEPART = date(2027, 1, 15)
 TRIP = ("COK", "SIN", DEPART)
@@ -88,3 +89,44 @@ def test_past_departure_dates_stay_consistent(tmp_path):
         b = json.loads((tmp_path / entry["dir"] / f"booking_{entry['pnr']}.json").read_text())
         assert p["expected_valid"]
         assert date.fromisoformat(p["date_of_issue"]) < date.fromisoformat(b["issued_on"]) < depart
+
+
+def test_bank_statements(clean):
+    from tdg.generate import add_months
+    from tdg.pdfs import inr
+    out, m = clean
+    with_stmt = [e for e in m["passports"] if e["bank_statement"]]
+    assert with_stmt
+    for entry in m["passports"]:
+        d = out / entry["dir"]
+        p = json.loads((d / "passport.json").read_text())
+        assert (d / "bank_statement.json").exists() == entry["bank_statement"]
+        assert entry["bank_statement"] == (age_on(date.fromisoformat(p["date_of_birth"]), DEPART) >= 18)
+        if not entry["bank_statement"]:
+            continue
+        s = json.loads((d / "bank_statement.json").read_text())
+        b = json.loads((d / f"booking_{entry['pnr']}.json").read_text())
+        start, end = date.fromisoformat(s["period_start"]), date.fromisoformat(s["period_end"])
+        assert start == add_months(end, -3) + timedelta(days=1)
+        assert date.fromisoformat(b["issued_on"]) <= end < DEPART
+        assert s["bank"]["ifsc"][:4].startswith("Z") and s["bank"]["ifsc"][4] == "0" and len(s["bank"]["ifsc"]) == 11
+        bal = s["opening_balance"]
+        for t in s["transactions"]:
+            assert start <= date.fromisoformat(t["date"]) <= end
+            assert bool(t["debit"]) != bool(t["credit"])
+            bal = round(bal + t["credit"] - t["debit"], 2)
+            assert abs(bal - t["balance"]) < 0.005 and bal >= 5000
+        assert abs(s["closing_balance"] - (s["opening_balance"] + s["total_credits"] - s["total_debits"])) < 0.01
+        assert sum("SALARY" in t["narration"] for t in s["transactions"]) >= 2
+        if s["pays_for_booking"]:
+            assert any(b["pnr"] in t["narration"] and t["debit"] == b["total_fare_inr"] for t in s["transactions"])
+        reader = PdfReader(d / "bank_statement.pdf")
+        text = "".join(pg.extract_text() for pg in reader.pages)
+        assert len(reader.pages) >= 2
+        for needle in (s["account_no"], p["surname"], s["bank"]["ifsc"], inr(s["closing_balance"]), "TEST DOCUMENT"):
+            assert needle in text, needle
+
+
+def test_inr_grouping():
+    from tdg.pdfs import inr
+    assert inr(1234567.5) == "12,34,567.50" and inr(12345) == "12,345.00" and inr(999) == "999.00"

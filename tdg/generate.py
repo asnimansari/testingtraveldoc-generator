@@ -1,11 +1,12 @@
 """Builds the ground-truth records (people, passports, bookings). Rendering lives in passport.py / pdfs.py."""
 import random
+from calendar import monthrange
 from datetime import date, datetime, timedelta, timezone
 
 from faker import Faker
 
 from . import mrz
-from .data import AIRLINES, AIRPORTS, BLOCK, CITIES, HOTELS, OFFICE_CODES, ROUTES
+from .data import AIRLINES, AIRPORTS, BANKS, BLOCK, CITIES, HOTELS, MERCHANTS, OFFICE_CODES, ROUTES
 
 PNR_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
 
@@ -15,6 +16,12 @@ def add_years(d: date, n: int) -> date:
         return d.replace(year=d.year + n)
     except ValueError:  # 29 Feb
         return d.replace(year=d.year + n, day=28)
+
+
+def add_months(d: date, n: int) -> date:
+    y, m = divmod(d.month - 1 + n, 12)
+    y += d.year
+    return d.replace(year=y, month=m + 1, day=min(d.day, monthrange(y, m + 1)[1]))
 
 
 def age_on(dob: date, on: date) -> int:
@@ -252,3 +259,106 @@ def pax_counts(total: int, r: random.Random):
         sizes.append(n)
         total -= n
     return sizes
+
+
+MIN_BALANCE = 5000  # debits that would take the balance below this are skipped
+
+
+def bank_statement(p: dict, pax: dict, b: dict, payer: bool, months: int, seed: int) -> dict:
+    """Savings-account statement covering `months` months, ending between booking issue and departure.
+
+    Uses its own RNG keyed on seed + passport number, so adding statements never changes the
+    passports or bookings a seed produces. If `payer`, the airfare and hotel are paid from it.
+    """
+    r = random.Random(f"{seed}-{p['passport_no']}")
+    fake = Faker("en_IN")
+    fake.seed_instance(r.getrandbits(32))
+    bank = r.choice(BANKS)
+    issued = date.fromisoformat(b["issued_on"])
+    depart = date.fromisoformat(b["outbound"][0]["departure_local"][:10])
+    end = issued + timedelta(days=r.randint(0, max(0, (depart - issued).days - 1)))
+    start = add_months(end, -months) + timedelta(days=1)
+
+    branch = f"{r.randint(0, 999999):06d}"
+    ifsc = f"{bank['ifsc']}0{branch}"
+    account_no = str(r.randint(10**11, 10**14 - 1))
+    card = f"XXXX{r.randint(1000, 9999)}"
+    salary = r.randrange(45_000, 250_000, 500)
+    employer = f"{fake.last_name().upper()} {r.choice(['TECHNOLOGIES', 'INFOTECH', 'ENGINEERING', 'TRADERS', 'HEALTHCARE'])} PVT LTD"
+    trip = (b["total_fare_inr"] + b["hotel"]["total_inr"]) if payer else 0
+    opening = bal = round(r.uniform(1.5, 5) * salary + trip, 2)
+    sal_day, elec_day, sip_day = r.randint(1, 3), r.randint(12, 22), r.choice([5, 7, 10, 15])
+    rent = round(salary * r.uniform(0.15, 0.3), -2) if r.random() < 0.6 else 0
+    landlord = fake.name().upper()
+    emi = round(salary * r.uniform(0.1, 0.25), 0) if r.random() < 0.5 else 0
+    loan_no = f"LN{r.randint(10**9, 10**10 - 1)}"
+    sip = r.choice([1000, 2000, 2500, 5000, 10000]) if r.random() < 0.6 else 0
+    folio = r.randint(10**7, 10**8 - 1)
+    mobile = f"{r.choice('6789')}{r.randint(10**8, 10**9 - 1)}"
+    friends = [fake.name().upper() for _ in range(4)]
+    vpa = lambda name: name.lower().replace(" ", "")[:12] + f"@ok{r.choice(BANKS)['vpa']}"
+    rrn = lambda: str(r.randint(10**11, 10**12 - 1))
+    utr = lambda: f"{bank['ifsc']}N{r.randint(10**10, 10**11 - 1)}"
+
+    txns = []
+
+    def add(d, amount, narration, ref):
+        nonlocal bal
+        amount = round(amount, 2)
+        if amount < 0 and bal + amount < MIN_BALANCE:
+            return
+        bal = round(bal + amount, 2)
+        txns.append({"date": d.isoformat(), "value_date": d.isoformat(), "narration": narration, "ref_no": ref,
+                     "debit": -amount if amount < 0 else 0.0, "credit": amount if amount > 0 else 0.0, "balance": bal})
+
+    d = start
+    while d <= end:
+        mon = d.strftime("%b %Y").upper()
+        if d.day == sal_day:
+            prev = (d.replace(day=1) - timedelta(days=1)).strftime("%b %Y").upper()
+            add(d, salary, f"NEFT CR-{employer}-SALARY {prev}", utr())
+        if rent and d.day == 5:
+            add(d, -rent, f"NEFT DR-{landlord}-RENT {mon}", utr())
+        if emi and d.day == 10:
+            add(d, -emi, f"EMI {loan_no} {bank['short']} PERSONAL LOAN", loan_no)
+        if sip and d.day == sip_day:
+            add(d, -sip, f"ACH D- MF SIP FOLIO {folio}", f"ACH{r.randint(10**8, 10**9 - 1)}")
+        if d.day == elec_day:
+            add(d, -r.randrange(600, 4500, 1), f"BBPS/{rrn()}/ELECTRICITY BILL {p['address']['city'].upper()}", rrn())
+        if d.day == 18:
+            add(d, -r.choice([399, 599, 749]), f"BBPS/{rrn()}/MOBILE POSTPAID {mobile}", rrn())
+        if payer and d == issued:
+            add(d, -b["total_fare_inr"], f"IMPS/{rrn()}/{b['airline']['name'].upper()}/PNR {b['pnr']}", rrn())
+            add(d, -b["hotel"]["total_inr"], f"POS {card} {b['hotel']['hotel_name'].upper()}", f"POS{r.randint(10**8, 10**9 - 1)}")
+        for _ in range(r.choices([0, 1, 2, 3], weights=[35, 35, 20, 10])[0]):
+            name, lo, hi = MERCHANTS[r.choice(list(MERCHANTS))]
+            ref = rrn()
+            add(d, -r.randint(lo, hi), f"UPI/{ref}/{name}/{vpa(name)}/PAYMENT", ref)
+        if r.random() < 0.04:
+            add(d, -r.choice([2000, 3000, 5000, 10000]), f"ATM WDL/{p['address']['city'].upper()}/{bank['short']}{r.randint(1000, 9999)}",
+                f"ATM{r.randint(10**5, 10**6 - 1)}")
+        if r.random() < 0.05:
+            name, lo, hi = MERCHANTS[r.choice(["apparel", "electronics", "grocery"])]
+            add(d, -r.randint(lo, hi), f"POS {card} {name}", f"POS{r.randint(10**8, 10**9 - 1)}")
+        if r.random() < 0.03:
+            name, ref = r.choice(friends), rrn()
+            add(d, r.randrange(500, 15000, 100), f"UPI/{ref}/{name}/{vpa(name)}/RECEIVED", ref)
+        if (d.month, d.day) in ((3, 31), (6, 30), (9, 30), (12, 31)):
+            add(d, bal * 0.027 / 4, "SB INTEREST CREDIT", f"INT{d.strftime('%Y%m')}")
+        d += timedelta(days=1)
+
+    return {
+        "bank": {"name": bank["name"], "ifsc": ifsc, "micr": f"{r.randint(100, 999)}{r.randint(100, 999)}{branch[-3:]}",
+                 "branch": f"{p['address']['city'].upper()} MAIN", "fictional": True},
+        "passport_no": p["passport_no"],
+        "account_holder": f"{pax['title']} {p['given_names']} {p['surname']}",
+        "address": p["address"], "customer_id": str(r.randint(10**7, 10**9 - 1)), "account_no": account_no,
+        "account_type": "SAVINGS", "currency": "INR",
+        "period_start": start.isoformat(), "period_end": end.isoformat(), "months": months,
+        "opening_balance": opening, "closing_balance": bal,
+        "total_credits": round(sum(t["credit"] for t in txns), 2),
+        "total_debits": round(sum(t["debit"] for t in txns), 2),
+        "credit_count": sum(1 for t in txns if t["credit"]), "debit_count": sum(1 for t in txns if t["debit"]),
+        "employer": employer, "monthly_salary": salary, "pays_for_booking": payer,
+        "transactions": txns, "test_document": True,
+    }

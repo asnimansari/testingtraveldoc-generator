@@ -195,3 +195,19 @@ HOTELS = {
             "areas": ["Grand Baie 30510", "Flic en Flac 90503", "Trou aux Biches 22016", "Belle Mare 41601"],
             "pc": [""], "phone": "+230 {a} {b}"},
 }
+
+# Fictional banks. IFSC prefixes start with Z so they cannot collide with a real bank's code.
+BANKS = [
+    {"name": "Deccan Trust Bank", "short": "DTB", "ifsc": "ZDTB", "vpa": "dtb", "color": (0.10, 0.30, 0.55)},
+    {"name": "Narmada National Bank", "short": "NNB", "ifsc": "ZNNB", "vpa": "nnb", "color": (0.55, 0.15, 0.20)},
+    {"name": "Malabar Coast Bank", "short": "MCB", "ifsc": "ZMCB", "vpa": "mcb", "color": (0.10, 0.45, 0.35)},
+]
+
+# Statement payees: (name, low, high) in INR. All invented.
+MERCHANTS = {
+    "grocery": ("FRESHMART GROCERY", 180, 3200), "pharmacy": ("CITY CARE MEDICALS", 90, 1800),
+    "food": ("SPICE ROUTE KITCHEN", 150, 1400), "fuel": ("QUICKFUEL STATION", 500, 3500),
+    "cafe": ("BEAN THERE CAFE", 120, 650), "apparel": ("THREADLINE FASHIONS", 800, 5500),
+    "electronics": ("VOLTMART ELECTRONICS", 900, 12000), "cabs": ("ZIPRIDE CABS", 90, 750),
+    "dairy": ("NANDINI MILK BOOTH", 40, 300), "books": ("PAGE TURNER BOOKS", 200, 1500),
+}

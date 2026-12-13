@@ -1,8 +1,8 @@
 # tdg — test document generator
 
-Generates **synthetic** passport images and travel booking PDFs for testing OCR, MRZ parsing and document-extraction pipelines. Every output comes with a ground-truth JSON file to assert against.
+Generates **synthetic** passport images, travel booking PDFs and bank statements for testing OCR, MRZ parsing and document-extraction pipelines. Every output comes with a ground-truth JSON file to assert against.
 
-> **For software testing only.** Passports are an original design marked **SPECIMEN** with no national emblem or official wording. Airlines and hotels are fictional, and every PDF is watermarked **TEST DOCUMENT – NOT VALID FOR TRAVEL**. Do not use these files as, or alter them to look like, real identity or travel documents.
+> **For software testing only.** Passports are an original design marked **SPECIMEN** with no national emblem or official wording. Airlines, hotels and banks are fictional, and every PDF is watermarked **TEST DOCUMENT**. Do not use these files as, or alter them to look like, real identity or travel documents.
 
 ## What it generates
 
@@ -16,6 +16,8 @@ For each synthetic traveller:
 | `eticket_<PNR>.pdf` | E-ticket receipt (3 fictional-airline layouts), with a text layer |
 | `hotel_<PNR>.pdf` | Hotel confirmation (2 layouts), shared by everyone on the booking |
 | `booking_<PNR>.json` | Flights, fares, hotel, and every passenger's ticket and passport numbers |
+| `bank_statement.pdf` | Adults only: 3-month savings-account statement from a fictional Indian bank, multi-page, with a text layer |
+| `bank_statement.json` | Account details, period, opening/closing balance, totals, and every transaction with its running balance |
 
 The data is realistic:
 - **Indian identities**: names, places of birth, and addresses where city, state and pincode agree. Passport offices and file numbers match the address.
@@ -23,6 +25,7 @@ The data is realistic:
 - **Real routes** from DEL, BOM, BLR, MAA, COK, HYD and CCU to Thailand, Sri Lanka, Bali, Malaysia, Singapore, Vietnam and Dubai, direct or with one connection. Block times are typical for each route, and arrival times are in the correct time zone.
 - **Date rules**: adults get 10-year passports and minors 5-year. Each passport is valid for at least 6 months past the return date. Bookings are issued 1–90 days before departure.
 - **Fares in INR**, with YQ, YR, K3 (GST), P2 and IN taxes.
+- **Bank statements** end between the booking date and departure. They show monthly salary (NEFT), rent, loan EMI, SIP, utility bills, UPI/POS spending, ATM withdrawals and quarterly interest, with Indian digit grouping (`12,34,567.50`). The balance never drops below ₹5,000. The lead passenger's statement includes the airfare and hotel payments, with the PNR in the narration. IFSC codes are in the real format (`ZDTB0123456`), but every bank code starts with `Z`, so none can match a real bank.
 
 ## Usage
 
@@ -48,6 +51,7 @@ Then it shows a summary and asks `Proceed?`. It needs an interactive terminal an
 |---|---|---|
 | `--seed` | 42 | Random seed. The same seed and trip give byte-identical output |
 | `--error-rate` | 0.0 | Fraction of passports with a deliberate defect, for negative tests |
+| `--statement-months` | 3 | Months covered by each bank statement (1–24) |
 | `--out` | `out` | Output directory |
 
 Passport issue dates are set relative to 91 days before departure, so every passport is issued before its booking, even for past trips.
@@ -64,6 +68,8 @@ out/
     eticket_2FUZNE.pdf
     hotel_2FUZNE.pdf
     booking_2FUZNE.json
+    bank_statement.pdf
+    bank_statement.json
 ```
 
 ### Negative test cases
@@ -81,17 +87,17 @@ With `--error-rate`, some passports get one injected defect, recorded in `passpo
 mise run test        # or: uv run pytest -q
 ```
 
-The tests check the MRZ check digits against ICAO's published example, that each MRZ matches its JSON, the 6-month validity rule, that the PNR, names and passport numbers appear in each PDF's text layer, that output is reproducible, and that error injection works.
+The tests check the MRZ check digits against ICAO's published example, that each MRZ matches its JSON, the 6-month validity rule, that the PNR, names and passport numbers appear in each PDF's text layer, that each bank statement's running balance, totals and period add up and appear in its PDF, that output is reproducible, and that error injection works.
 
 ## Project layout
 
 ```
 tdg/
-  data.py       cities/pincodes, passport offices, airports, routes, airlines, hotels
-  generate.py   identities, families, passports, flights, hotels (ground truth)
+  data.py       cities/pincodes, passport offices, airports, routes, airlines, hotels, banks
+  generate.py   identities, families, passports, flights, hotels, bank statements (ground truth)
   mrz.py        ICAO 9303 TD3 MRZ build + validate
   passport.py   passport page rendering (Pillow)
-  pdfs.py       e-ticket and hotel PDF rendering (ReportLab)
+  pdfs.py       e-ticket, hotel and bank statement PDF rendering (ReportLab)
   __main__.py   CLI
   fonts/OCRB.otf
 tests/

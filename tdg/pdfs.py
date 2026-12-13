@@ -1,15 +1,18 @@
-"""Render text-layer PDFs: e-ticket receipts (3 airline layouts) and hotel confirmations (2 layouts)."""
+"""Render text-layer PDFs: e-ticket receipts (3 airline layouts), hotel confirmations (2 layouts), bank statements."""
+import re
 from datetime import date, datetime
 from pathlib import Path
 
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.units import mm
+from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.pdfgen.canvas import Canvas
 
-from .data import AIRPORTS
+from .data import AIRPORTS, BANKS
 
 PW, PH = A4
 FOOTER = "TEST DOCUMENT - NOT VALID FOR TRAVEL. Fictional carrier / hotel generated for software testing."
+BANK_FOOTER = "TEST DOCUMENT - NOT A REAL BANK STATEMENT. Fictional bank generated for software testing."
 
 
 def _dt(iso):
@@ -23,6 +26,11 @@ def _d(iso):
 def _canvas(path):
     c = Canvas(str(path), pagesize=A4, invariant=1)  # invariant: byte-identical output for the same seed
     c.setTitle("TEST DOCUMENT")
+    _watermark(c)
+    return c
+
+
+def _watermark(c):
     c.saveState()  # watermark first so it sits under the content
     c.setFillColorRGB(0.85, 0.85, 0.85)
     c.setFont("Helvetica-Bold", 64)
@@ -30,13 +38,16 @@ def _canvas(path):
     c.rotate(35)
     c.drawCentredString(0, 0, "TEST DOCUMENT")
     c.restoreState()
-    return c
 
 
-def _finish(c):
+def _footer(c, text=FOOTER):
     c.setFont("Helvetica-Oblique", 7.5)
     c.setFillColorRGB(0.4, 0.4, 0.4)
-    c.drawCentredString(PW / 2, 12 * mm, FOOTER)
+    c.drawCentredString(PW / 2, 12 * mm, text)
+
+
+def _finish(c, text=FOOTER):
+    _footer(c, text)
     c.showPage()
     c.save()
 
@@ -242,3 +253,135 @@ def hotel(b: dict, path: Path, layout: int):
     c.setFont("Helvetica-Oblique", 8.5)
     c.drawString(20 * mm, y, f"Flight reference: {b['airline']['name']} PNR {b['pnr']}. Free cancellation up to 48 hours before check-in.")
     _finish(c)
+
+
+# ---------------- bank statement ----------------
+def inr(v: float) -> str:
+    """Indian digit grouping: 1234567.5 -> 12,34,567.50"""
+    whole, frac = f"{v:.2f}".split(".")
+    head, tail = whole[:-3], whole[-3:]
+    return (re.sub(r"(\d)(?=(\d\d)+$)", r"\1,", head) + "," if head else "") + tail + "." + frac
+
+
+def _fit(text, font, size, width):
+    while stringWidth(text, font, size) > width:
+        text = text[:-1]
+    return text
+
+
+# column x positions in mm; amounts are right-aligned at their x
+COLS = {"date": 10, "narration": 28, "ref": 97, "value": 124, "debit": 158, "credit": 180, "balance": 200}
+ROW_H = 4.6 * mm
+
+
+def bank_statement(s: dict, path: Path):
+    bank, a = s["bank"], s["address"]
+    color = next(x["color"] for x in BANKS if x["name"] == bank["name"])
+    c = _canvas(path)
+    page = 1
+
+    def table_header(y):
+        c.setFillColorRGB(*color)
+        c.rect(8 * mm, y - 1.8 * mm, PW - 16 * mm, 6 * mm, fill=1, stroke=0)
+        c.setFillColorRGB(1, 1, 1)
+        c.setFont("Helvetica-Bold", 7.5)
+        for k, label in (("date", "Date"), ("narration", "Narration"), ("ref", "Chq./Ref. No."), ("value", "Value Dt")):
+            c.drawString(COLS[k] * mm, y, label)
+        for k, label in (("debit", "Withdrawal"), ("credit", "Deposit"), ("balance", "Balance")):
+            c.drawRightString(COLS[k] * mm, y, label)
+        c.setFillColorRGB(0, 0, 0)
+        return y - 6 * mm
+
+    def page_no():
+        c.setFont("Helvetica", 7.5)
+        c.setFillColorRGB(0.3, 0.3, 0.3)
+        c.drawRightString(PW - 10 * mm, 17 * mm, f"Page {page}")
+
+    # page 1 header
+    c.setFillColorRGB(*color)
+    c.rect(0, PH - 28 * mm, PW, 28 * mm, fill=1, stroke=0)
+    c.setFillColorRGB(1, 1, 1)
+    c.setFont("Helvetica-Bold", 18)
+    c.drawString(10 * mm, PH - 15 * mm, bank["name"])
+    c.setFont("Helvetica", 9)
+    c.drawString(10 * mm, PH - 22 * mm, f"Branch: {bank['branch']}  |  IFSC: {bank['ifsc']}  |  MICR: {bank['micr']}")
+    c.setFont("Helvetica-Bold", 12)
+    c.drawRightString(PW - 10 * mm, PH - 15 * mm, "Statement of Account")
+
+    c.setFillColorRGB(0, 0, 0)
+    y = PH - 38 * mm
+    c.setFont("Helvetica-Bold", 10)
+    c.drawString(10 * mm, y, s["account_holder"])
+    c.setFont("Helvetica", 9)
+    for line in (a["line1"], a["line2"], f"{a['city']}, {a['state']} - {a['pincode']}"):
+        y -= 4.8 * mm
+        c.drawString(10 * mm, y, line.upper())
+    info = [("Account No", s["account_no"]), ("Account Type", s["account_type"]), ("Customer ID", s["customer_id"]),
+            ("Currency", s["currency"]), ("IFSC", bank["ifsc"]), ("MICR", bank["micr"])]
+    y2 = PH - 38 * mm
+    for k, v in info:
+        c.setFont("Helvetica", 8.5)
+        c.drawString(120 * mm, y2, k)
+        c.setFont("Helvetica-Bold", 8.5)
+        c.drawString(150 * mm, y2, f": {v}")
+        y2 -= 4.6 * mm
+    y = min(y, y2) - 6 * mm
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawString(10 * mm, y, f"Statement for the period {_d(s['period_start'])} to {_d(s['period_end'])}")
+    y = table_header(y - 8 * mm)
+    c.setFont("Helvetica-Bold", 7.2)
+    c.drawString(COLS["narration"] * mm, y, "OPENING BALANCE")
+    c.drawRightString(COLS["balance"] * mm, y, inr(s["opening_balance"]))
+
+    for t in s["transactions"]:
+        y -= ROW_H
+        if y < 24 * mm:
+            page_no()
+            _footer(c, BANK_FOOTER)
+            c.showPage()
+            page += 1
+            _watermark(c)
+            c.setFont("Helvetica-Bold", 9)
+            c.setFillColorRGB(*color)
+            c.drawString(10 * mm, PH - 14 * mm, bank["name"])
+            c.setFillColorRGB(0, 0, 0)
+            c.setFont("Helvetica", 8.5)
+            c.drawRightString(PW - 10 * mm, PH - 14 * mm, f"Account No: {s['account_no']}  |  {s['account_holder']}")
+            y = table_header(PH - 24 * mm)
+        c.setFont("Helvetica", 7.2)
+        c.drawString(COLS["date"] * mm, y, date.fromisoformat(t["date"]).strftime("%d/%m/%y"))
+        c.drawString(COLS["narration"] * mm, y, _fit(t["narration"], "Helvetica", 7.2, 67 * mm))
+        c.drawString(COLS["ref"] * mm, y, _fit(t["ref_no"], "Helvetica", 7.2, 25 * mm))
+        c.drawString(COLS["value"] * mm, y, date.fromisoformat(t["value_date"]).strftime("%d/%m/%y"))
+        if t["debit"]:
+            c.drawRightString(COLS["debit"] * mm, y, inr(t["debit"]))
+        if t["credit"]:
+            c.drawRightString(COLS["credit"] * mm, y, inr(t["credit"]))
+        c.drawRightString(COLS["balance"] * mm, y, inr(t["balance"]))
+
+    # summary needs ~40mm
+    if y < 64 * mm:
+        page_no()
+        _footer(c, BANK_FOOTER)
+        c.showPage()
+        page += 1
+        _watermark(c)
+        y = PH - 20 * mm
+    y -= 10 * mm
+    c.setFont("Helvetica-Bold", 9.5)
+    c.drawString(10 * mm, y, "STATEMENT SUMMARY")
+    rows = [("Opening Balance", inr(s["opening_balance"])),
+            (f"Total Credits ({s['credit_count']})", inr(s["total_credits"])),
+            (f"Total Debits ({s['debit_count']})", inr(s["total_debits"])),
+            ("Closing Balance", inr(s["closing_balance"]))]
+    for k, v in rows:
+        y -= 5.5 * mm
+        c.setFont("Helvetica", 9)
+        c.drawString(10 * mm, y, k)
+        c.setFont("Helvetica-Bold", 9)
+        c.drawRightString(90 * mm, y, f"INR {v}")
+    y -= 10 * mm
+    c.setFont("Helvetica-Oblique", 7.5)
+    c.drawString(10 * mm, y, "This is a computer-generated statement and does not require a signature.")
+    page_no()
+    _finish(c, BANK_FOOTER)

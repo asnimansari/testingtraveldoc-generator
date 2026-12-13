@@ -1,4 +1,4 @@
-"""CLI: python -m tdg generate [--seed 42] [--error-rate 0.0] [--out ./out]
+"""CLI: python -m tdg generate [--seed 42] [--error-rate 0.0] [--statement-months 3] [--out ./out]
 
 Destination, origin, departure date and traveller count are always asked interactively.
 """
@@ -12,7 +12,7 @@ from pathlib import Path
 
 from . import passport, pdfs
 from .data import AIRPORTS, ROUTES
-from .generate import Generator, pax_counts
+from .generate import Generator, age_on, bank_statement, pax_counts
 
 # Bookings are issued 1-90 days before departure; anchoring the reference date just before
 # that keeps every passport issued before its booking, for past or future departures.
@@ -20,19 +20,19 @@ REF_OFFSET = timedelta(days=91)
 
 
 def generate(count: int, seed: int, error_rate: float, out: Path,
-             origin: str, dest: str, depart: date) -> dict:
+             origin: str, dest: str, depart: date, statement_months: int = 3) -> dict:
     ref_date = depart - REF_OFFSET
     prefix = f"{depart.isoformat()}_{origin}-{dest}"
     g = Generator(seed, ref_date, error_rate, origin, dest, depart)
     out.mkdir(parents=True, exist_ok=True)
     manifest = {"seed": seed, "ref_date": ref_date.isoformat(), "error_rate": error_rate,
-                "origin": origin, "dest": dest, "depart": depart.isoformat(),
+                "origin": origin, "dest": dest, "depart": depart.isoformat(), "statement_months": statement_months,
                 "test_documents": True, "passports": [], "bookings": []}
     for i, size in enumerate(pax_counts(count, random.Random(seed))):
         b, passports = g.booking(size)
         pnr = b["pnr"]
         first_dir = None
-        for p, pax in zip(passports, b["passengers"]):
+        for k, (p, pax) in enumerate(zip(passports, b["passengers"])):
             dirname = f"{prefix}_{p['passport_no']}"
             d = out / dirname
             d.mkdir(exist_ok=True)
@@ -47,8 +47,14 @@ def generate(count: int, seed: int, error_rate: float, out: Path,
             else:
                 shutil.copy(first_dir / f"hotel_{pnr}.pdf", d / f"hotel_{pnr}.pdf")
             (d / f"booking_{pnr}.json").write_text(json.dumps(b, indent=2))
+            adult = age_on(date.fromisoformat(p["date_of_birth"]), depart) >= 18
+            if adult:  # the lead passenger (always an adult) pays for the trip
+                s = bank_statement(p, pax, b, payer=k == 0, months=statement_months, seed=seed)
+                pdfs.bank_statement(s, d / "bank_statement.pdf")
+                (d / "bank_statement.json").write_text(json.dumps(s, indent=2))
             manifest["passports"].append({"passport_no": p["passport_no"], "dir": dirname,
-                                          "pnr": pnr, "expected_valid": p["expected_valid"]})
+                                          "pnr": pnr, "expected_valid": p["expected_valid"],
+                                          "bank_statement": adult})
         manifest["bookings"].append({"pnr": pnr, "passports": [p["passport_no"] for p in passports],
                                      "airline": b["airline"]["name"], "group_type": b["group_type"]})
     manifest["file"] = f"{prefix}_manifest.json"
@@ -94,10 +100,13 @@ def main():
     gp = sub.add_parser("generate", help="asks for destination, origin, departure date and traveller count")
     gp.add_argument("--seed", type=int, default=42)
     gp.add_argument("--error-rate", type=float, default=0.0, help="fraction of passports with an injected defect")
+    gp.add_argument("--statement-months", type=int, default=3, help="months covered by each bank statement")
     gp.add_argument("--out", type=Path, default=Path("out"))
     a = ap.parse_args()
     if not 0 <= a.error_rate <= 1:
         ap.error("--error-rate must be in [0, 1]")
+    if not 1 <= a.statement_months <= 24:
+        ap.error("--statement-months must be between 1 and 24")
     if not (sys.stdin.isatty() and sys.stdout.isatty()):
         ap.error("needs an interactive terminal to ask for the trip details")
 
@@ -105,10 +114,10 @@ def main():
     origin, dest, depart, count = prompt_trip()
     prefix = f"{depart.isoformat()}_{origin}-{dest}"
     print(f"\n  {count} traveller{'s' * (count != 1)}, {origin} → {dest}, depart {depart.isoformat()}, "
-          f"seed {a.seed}, error-rate {a.error_rate}\n  → {a.out}/{prefix}_<passport_no>/\n")
+          f"seed {a.seed}, error-rate {a.error_rate}, {a.statement_months}-month bank statements\n  → {a.out}/{prefix}_<passport_no>/\n")
     if not _ask(questionary.confirm("Proceed?", default=True)):
         sys.exit("Aborted.")
-    m = generate(count, a.seed, a.error_rate, a.out, origin, dest, depart)
+    m = generate(count, a.seed, a.error_rate, a.out, origin, dest, depart, a.statement_months)
     print(f"Wrote {len(m['passports'])} passports in {len(m['bookings'])} bookings to {a.out}/ "
           f"(manifest {m['file']})")
 
