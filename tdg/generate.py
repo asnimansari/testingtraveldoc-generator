@@ -30,7 +30,7 @@ def age_on(dob: date, on: date) -> int:
 
 class Generator:
     def __init__(self, seed: int, ref_date: date, error_rate: float = 0.0, origin: str | None = None, dest: str | None = None,
-                 depart: date | None = None):
+                 depart: date | None = None, taken_passports: set[str] = frozenset()):
         self.r = random.Random(seed)
         self.fake = Faker("en_IN")
         self.fake.seed_instance(seed)
@@ -38,10 +38,11 @@ class Generator:
         self.error_rate = error_rate
         self.origin, self.dest, self.depart = origin, dest, depart
         self.used = set()
+        self.taken_passports = taken_passports  # issued in earlier runs (see registry.py)
 
     # ---------- helpers ----------
-    def unique(self, make):
-        while (v := make()) in self.used:
+    def unique(self, make, taken=frozenset()):
+        while (v := make()) in self.used or v in taken:
             pass
         self.used.add(v)
         return v
@@ -120,7 +121,8 @@ class Generator:
             if inject:
                 errors.append({"type": "check_digit", "field": self.r.choice(["passport_no", "dob", "expiry", "composite"])})
 
-        no = self.unique(lambda: self.r.choice("ABCJKLMNPRSTUVWZ") + str(self.r.randint(1000000, 9999999)))
+        no = self.unique(lambda: self.r.choice("ABCJKLMNPRSTUVWZ") + str(self.r.randint(1000000, 9999999)),
+                         self.taken_passports)
         l1, l2 = mrz.build(no, "IND", p["surname"], p["given_names"], "IND", p["dob"], p["sex"], expiry)
         if errors and errors[0]["type"] == "check_digit":
             pos = {"passport_no": 9, "dob": 19, "expiry": 27, "composite": 43}[errors[0]["field"]]

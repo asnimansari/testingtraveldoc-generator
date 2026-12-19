@@ -1,4 +1,4 @@
-"""CLI: python -m tdg generate [--seed 42] [--error-rate 0.0] [--statement-months 3] [--out ./out]
+"""CLI: python -m tdg generate [--seed 42] [--error-rate 0.0] [--statement-months 3] [--out ./out] [--db out/passports.db]
 
 Destination, origin, departure date and traveller count are always asked interactively.
 """
@@ -13,6 +13,7 @@ from pathlib import Path
 from . import passport, pdfs
 from .data import AIRPORTS, ROUTES
 from .generate import Generator, age_on, bank_statement, pax_counts
+from .registry import Registry
 
 # Bookings are issued 1-90 days before departure; anchoring the reference date just before
 # that keeps every passport issued before its booking, for past or future departures.
@@ -20,14 +21,28 @@ REF_OFFSET = timedelta(days=91)
 
 
 def generate(count: int, seed: int, error_rate: float, out: Path,
-             origin: str, dest: str, depart: date, statement_months: int = 3) -> dict:
+             origin: str, dest: str, depart: date, statement_months: int = 3, db: Path | None = None) -> dict:
+    """With `db`, passport numbers recorded there by earlier runs are redrawn, and this run's are added."""
+    registry = Registry(db) if db else None
+    try:
+        return _generate(count, seed, error_rate, out, origin, dest, depart, statement_months, registry)
+    finally:
+        if registry:
+            registry.close()
+
+
+def _generate(count, seed, error_rate, out, origin, dest, depart, statement_months, registry) -> dict:
     ref_date = depart - REF_OFFSET
     prefix = f"{depart.isoformat()}_{origin}-{dest}"
-    g = Generator(seed, ref_date, error_rate, origin, dest, depart)
-    out.mkdir(parents=True, exist_ok=True)
+    g = Generator(seed, ref_date, error_rate, origin, dest, depart,
+                  taken_passports=registry.used() if registry else frozenset())
+    batch = out / prefix  # flat folder of every PNG/PDF in this run, for bulk uploads
+    if batch.exists():  # drop files from an earlier run of the same trip
+        shutil.rmtree(batch)
+    batch.mkdir(parents=True)
     manifest = {"seed": seed, "ref_date": ref_date.isoformat(), "error_rate": error_rate,
                 "origin": origin, "dest": dest, "depart": depart.isoformat(), "statement_months": statement_months,
-                "test_documents": True, "passports": [], "bookings": []}
+                "test_documents": True, "batch_dir": prefix, "passports": [], "bookings": []}
     for i, size in enumerate(pax_counts(count, random.Random(seed))):
         b, passports = g.booking(size)
         pnr = b["pnr"]
@@ -52,6 +67,12 @@ def generate(count: int, seed: int, error_rate: float, out: Path,
                 s = bank_statement(p, pax, b, payer=k == 0, months=statement_months, seed=seed)
                 pdfs.bank_statement(s, d / "bank_statement.pdf")
                 (d / "bank_statement.json").write_text(json.dumps(s, indent=2))
+                shutil.copy(d / "bank_statement.pdf", batch / f"bank_statement_{p['passport_no']}.pdf")
+            for page in ("01", "02"):
+                shutil.copy(d / f"{p['passport_no']}-{page}.png", batch)
+            # A group shares one PNR, so e-tickets need the passport number to stay unique.
+            shutil.copy(d / f"eticket_{pnr}.pdf", batch / f"eticket_{pnr}_{p['passport_no']}.pdf")
+            shutil.copy(d / f"hotel_{pnr}.pdf", batch)  # same file for the whole booking
             manifest["passports"].append({"passport_no": p["passport_no"], "dir": dirname,
                                           "pnr": pnr, "expected_valid": p["expected_valid"],
                                           "bank_statement": adult})
@@ -59,6 +80,8 @@ def generate(count: int, seed: int, error_rate: float, out: Path,
                                      "airline": b["airline"]["name"], "group_type": b["group_type"]})
     manifest["file"] = f"{prefix}_manifest.json"
     (out / manifest["file"]).write_text(json.dumps(manifest, indent=2))
+    if registry:  # only once every file is written, so a failed run doesn't burn numbers
+        registry.add([e["passport_no"] for e in manifest["passports"]], seed, prefix)
     return manifest
 
 
@@ -102,7 +125,9 @@ def main():
     gp.add_argument("--error-rate", type=float, default=0.0, help="fraction of passports with an injected defect")
     gp.add_argument("--statement-months", type=int, default=3, help="months covered by each bank statement")
     gp.add_argument("--out", type=Path, default=Path("out"))
+    gp.add_argument("--db", type=Path, help="SQLite record of passport numbers already used (default: <out>/passports.db)")
     a = ap.parse_args()
+    a.db = a.db or a.out / "passports.db"
     if not 0 <= a.error_rate <= 1:
         ap.error("--error-rate must be in [0, 1]")
     if not 1 <= a.statement_months <= 24:
@@ -114,10 +139,10 @@ def main():
     origin, dest, depart, count = prompt_trip()
     prefix = f"{depart.isoformat()}_{origin}-{dest}"
     print(f"\n  {count} traveller{'s' * (count != 1)}, {origin} → {dest}, depart {depart.isoformat()}, "
-          f"seed {a.seed}, error-rate {a.error_rate}, {a.statement_months}-month bank statements\n  → {a.out}/{prefix}_<passport_no>/\n")
+          f"seed {a.seed}, error-rate {a.error_rate}, {a.statement_months}-month bank statements, used passports in {a.db}\n  → {a.out}/{prefix}_<passport_no>/\n  → {a.out}/{prefix}/ (all files together)\n")
     if not _ask(questionary.confirm("Proceed?", default=True)):
         sys.exit("Aborted.")
-    m = generate(count, a.seed, a.error_rate, a.out, origin, dest, depart, a.statement_months)
+    m = generate(count, a.seed, a.error_rate, a.out, origin, dest, depart, a.statement_months, a.db)
     print(f"Wrote {len(m['passports'])} passports in {len(m['bookings'])} bookings to {a.out}/ "
           f"(manifest {m['file']})")
 

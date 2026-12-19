@@ -7,6 +7,7 @@ from pypdf import PdfReader
 from tdg import mrz
 from tdg.__main__ import generate
 from tdg.generate import age_on
+from tdg.registry import Registry
 
 DEPART = date(2027, 1, 15)
 TRIP = ("COK", "SIN", DEPART)
@@ -81,6 +82,23 @@ def test_folders_prefixed_by_date_and_route(clean):
         assert b["outbound"][0]["departure_local"].startswith("2027-01-15")
 
 
+def test_batch_folder_has_every_file_without_json(tmp_path):
+    batch = tmp_path / "2027-01-15_COK-SIN"
+    generate(3, 1, 0.0, tmp_path, *TRIP)
+    m = generate(12, 7, 0.0, tmp_path, *TRIP)  # rerun must not leave the first run's files behind
+    assert m["batch_dir"] == batch.name
+    expected = {}
+    for e in m["passports"]:
+        d, no, pnr = tmp_path / e["dir"], e["passport_no"], e["pnr"]
+        expected |= {f"{no}-01.png": d / f"{no}-01.png", f"{no}-02.png": d / f"{no}-02.png",
+                     f"eticket_{pnr}_{no}.pdf": d / f"eticket_{pnr}.pdf", f"hotel_{pnr}.pdf": d / f"hotel_{pnr}.pdf"}
+        if e["bank_statement"]:
+            expected[f"bank_statement_{no}.pdf"] = d / "bank_statement.pdf"
+    assert {f.name for f in batch.iterdir()} == set(expected)
+    for name, src in expected.items():
+        assert (batch / name).read_bytes() == src.read_bytes(), name
+
+
 def test_past_departure_dates_stay_consistent(tmp_path):
     depart = date(2023, 3, 1)
     m = generate(10, 5, 0.0, tmp_path, "DEL", "DXB", depart)
@@ -130,3 +148,16 @@ def test_bank_statements(clean):
 def test_inr_grouping():
     from tdg.pdfs import inr
     assert inr(1234567.5) == "12,34,567.50" and inr(12345) == "12,345.00" and inr(999) == "999.00"
+
+
+def test_registry_never_reuses_passport_numbers(tmp_path):
+    db = tmp_path / "passports.db"
+    first = {e["passport_no"] for e in generate(6, 9, 0.0, tmp_path / "a", *TRIP, db=db)["passports"]}
+    # Same seed and trip would normally repeat every number; the registry forces new ones.
+    m = generate(6, 9, 0.0, tmp_path / "b", *TRIP, db=db)
+    second = {e["passport_no"] for e in m["passports"]}
+    assert len(second) == 6 and not first & second
+    for e in m["passports"]:
+        p = json.loads((tmp_path / "b" / e["dir"] / "passport.json").read_text())
+        assert p["expected_valid"] and p["mrz"]["line2"][:9].rstrip("<") == p["passport_no"]
+    assert Registry(db).used() == first | second

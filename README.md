@@ -53,10 +53,11 @@ Then it shows a summary and asks `Proceed?`. It needs an interactive terminal an
 | `--error-rate` | 0.0 | Fraction of passports with a deliberate defect, for negative tests |
 | `--statement-months` | 3 | Months covered by each bank statement (1–24) |
 | `--out` | `out` | Output directory |
+| `--db` | `<out>/passports.db` | SQLite record of every passport number already issued |
 
 Passport issue dates are set relative to 91 days before departure, so every passport is issued before its booking, even for past trips.
 
-Each passport gets its own folder, prefixed with the departure date and route. Each run writes a manifest with the same prefix that indexes every file. Runs for different trips can share one `out/`. Rerunning the same trip with the same seed overwrites its files.
+Each passport gets its own folder, prefixed with the departure date and route. Each run writes a manifest with the same prefix that indexes every file. Runs for different trips can share one `out/`. Every passport number a run issues is recorded in the `--db` SQLite file (table `passports`: number, time, seed, trip). Later runs never reuse a recorded number. If the seed draws one, a new number is drawn in its place. Because of this, rerunning the same trip with the same seed gives new passport numbers, not the same files. To get byte-identical output again, delete the database or point `--db` at a new file. Numbers are recorded only after a run finishes, so a run that fails doesn't use any up.
 
 ```
 out/
@@ -70,7 +71,15 @@ out/
     booking_2FUZNE.json
     bank_statement.pdf
     bank_statement.json
+  2027-01-15_COK-SIN/            # every PNG and PDF from the run, no JSON
+    K4612365-01.png
+    K4612365-02.png
+    eticket_2FUZNE_K4612365.pdf
+    hotel_2FUZNE.pdf             # one per booking
+    bank_statement_K4612365.pdf
 ```
+
+The `<date>_<route>/` folder is for testing bulk uploads. It is deleted and rebuilt on every run of the same trip, so don't keep your own files in it.
 
 ### Negative test cases
 
